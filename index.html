@@ -122,6 +122,7 @@ body.busy nav button{pointer-events:none;opacity:.6}
 <div id="loadbar"></div>
 <div id="printArea"></div>
 
+<script src="/mjsr-staff-login/signin.js"></script>
 <script>
 var API = 'https://script.google.com/macros/s/AKfycbxMk8x48YFEaXKrtZrDvaQ-Hf2EgjyB5UP6PadGhGq2E0ATGRl1dI5FWhpk6zau6e6N4g/exec';
 var BOOK_URL = 'https://samsons-digital.github.io/mjsr-ski-school/book.html';
@@ -142,7 +143,7 @@ var CLAUSES = [
   'I hereby release and indemnify MALAM JABBA SKI RESORT and its owners, agents and employees from any and all liabilities for damage, injury or death to my undersigned child or to any person or property resulting from the selection, installation, adjustment, maintenance or use of this equipment, and for any claim based upon negligence, breach of warranty, contract, product defect or other legal theory.'
 ];
 
-var S = { pin: '', user: '', role: '', tab: 'dash', date: '', boot: null };
+var S = { user: '', role: '', tab: 'dash', date: '', boot: null };
 
 /* ---------- utilities ---------- */
 function $(id) { return document.getElementById(id); }
@@ -174,12 +175,12 @@ function loadEnd(b) {
   if (b && b._auto && document.body.contains(b)) { b._auto = false; busy(b, false); }
 }
 function api(action, data) {
-  var body = Object.assign({ action: action, pin: S.pin, user: S.user }, data || {});
+  var body = Object.assign({ action: action }, data || {});
+  if (/^(create|update|reassign|save|delete|add|return|sign)/.test(action)) body.sendId = Date.now() + '-' + Math.random().toString(36).slice(2);   // the same number at every try: never saved twice
   var b = loadStart();
-  return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
-    .then(function (r) { return r.json(); })
+  return Staff.post(API, body)
     .then(function (j) { loadEnd(b); if (!j.ok) throw new Error(j.error || 'Request failed'); return j; },
-      function (e) { loadEnd(b); throw new Error('Connection problem, please try again'); });
+      function (e) { loadEnd(b); throw new Error('No connection. If you were saving, please check the list before you try again.'); });
 }
 function busy(btn, on) {
   if (!btn) return;
@@ -191,32 +192,6 @@ function openModal(html) { $('modal').innerHTML = html; $('modalBg').style.displ
 function closeModal() { stopScanner(); $('modalBg').style.display = 'none'; $('modal').innerHTML = ''; }
 $('modalBg').addEventListener('click', function (e) { if (e.target === $('modalBg')) closeModal(); });
 
-/* ---------- login ---------- */
-function renderLogin(msg) {
-  $('nav').classList.add('hide');
-  $('hright').innerHTML = '';
-  $('app').innerHTML = '<div class="card login"><h2>Staff login</h2>' +
-    '<div class="fld"><label>Your name</label><input id="lgName" autocomplete="name" placeholder="Name for the activity log"></div><br>' +
-    '<div class="fld"><label>PIN</label><input id="lgPin" type="password" inputmode="numeric" maxlength="6"></div><br>' +
-    '<button class="btn gold" id="lgBtn" style="width:100%">Log in</button>' +
-    (msg ? '<p class="alert bad" style="margin-top:12px">' + esc(msg) + '</p>' : '') +
-    '<p class="mut" style="font-size:12px;margin-top:14px">Instructors use the <a href="instructor.html">Instructor page</a>. Guests book at the <a href="book.html">booking page</a>.</p></div>';
-  $('lgName').value = ss('ssName') || '';
-  $('lgPin').addEventListener('keydown', function (e) { if (e.key === 'Enter') doLogin(); });
-  $('lgBtn').onclick = doLogin;
-}
-function doLogin() {
-  var pin = $('lgPin').value.replace(/\D/g, ''), name = $('lgName').value.trim();
-  if (!name) return toast('Enter your name', true);
-  var b = $('lgBtn'); busy(b, true);
-  S.pin = pin; S.user = name;
-  api('login').then(function (j) {
-    S.role = j.role; ss('ssPin', pin); ss('ssName', name); ss('ssRole', j.role);
-    return load();
-  }).catch(function (e) { busy(b, false); toast(e.message, true); });
-}
-function logout() { ss('ssPin', null); ss('ssRole', null); S.pin = ''; S.role = ''; S.boot = null; renderLogin(); }
-
 /* ---------- boot ---------- */
 function load(date) {
   S.date = date || S.date || pktNow().date;
@@ -224,7 +199,8 @@ function load(date) {
     S.boot = j; S.role = j.role;
     renderShell(); render();
   }).catch(function (e) {
-    if (/PIN|Session/.test(e.message)) { logout(); toast(e.message, true); } else { toast(e.message, true); }
+    toast(e.message, true);
+    if (!S.boot) $('app').innerHTML = '<div class="card"><p>The page did not load. ' + esc(e.message) + '</p><button class="btn gold" onclick="load()">Try again</button></div>';
   });
 }
 function refresh() { return load(S.date); }
@@ -238,9 +214,8 @@ function renderShell() {
   var n = $('nav'); n.classList.remove('hide');
   n.innerHTML = TABS.filter(function (t) { return !t.roles || can(t.roles); }).map(function (t) { return '<button data-t="' + t.id + '" class="' + (S.tab === t.id ? 'on' : '') + '">' + t.name + '</button>'; }).join('');
   n.querySelectorAll('button').forEach(function (b) { b.onclick = function () { S.tab = b.dataset.t; stopScanner(); renderShell(); render(); }; });
-  $('hright').innerHTML = '<span>' + esc(S.user) + '</span><span class="rolechip">' + esc(S.role) + '</span><button class="btn ghost sm" id="rfBtn">Refresh</button><button class="btn ghost sm" id="loBtn">Log out</button>';
+  $('hright').innerHTML = (S.role === 'audit' ? '<span class="rolechip">view only</span>' : '') + '<button class="btn ghost sm" id="rfBtn">Refresh</button>';
   $('rfBtn').onclick = function () { refresh().then(function () { toast('Updated'); }); };
-  $('loBtn').onclick = logout;
 }
 function render() {
   var f = { dash: renderDash, book: renderBookings, cal: renderCalendar, rent: renderRent, ret: renderReturns, recon: renderRecon, eq: renderEquipment, ins: renderInstructors, set: renderSettings }[S.tab];
@@ -972,7 +947,6 @@ function renderSettings() {
     '<div class="fld"><label>Web bookings open up to (days ahead)</label><input id="stDays" type="number" value="' + esc(st.WebMaxDaysAhead) + '"></div>' +
     '<div class="fld"><label>Public page notice</label><input id="stNotice" value="' + esc(st.WebNotice) + '"></div></div>' +
     '<div class="foot"><button class="btn gold" id="stSave">Save operations</button></div></div>' +
-    '<div class="card"><h2>Staff PINs</h2><p class="mut" style="font-size:12px">Manager PIN stays 1234 as on the other portals. Leave a box blank to keep the current PIN.</p><div class="grid2">' + fld('pinDesk', 'Desk PIN (new)') + fld('pinLead', 'Lead PIN (new)') + fld('pinAudit', 'Audit PIN (new)') + '</div><div class="foot"><button class="btn" id="pinSave">Change PINs</button></div></div>' +
     '<div class="card"><div class="row"><h2 style="margin:0;flex:1">Catalogue and prices</h2><button class="btn gold" onclick="prodForm()">Add product</button></div><p class="mut" style="font-size:12px">Prices and times here drive the desk, the website page and the calendar. Changes apply to new bookings only.</p><div class="tbl"><table><tr><th>ID</th><th>Type</th><th>Product</th><th>Times</th><th>Mins</th><th>Price</th><th>Cap</th><th>Web</th><th>Active</th><th></th></tr>' +
     cat().map(function (p) { return '<tr><td>' + esc(p.ProductID) + '</td><td>' + esc(p.Category) + '</td><td><b>' + esc(p.Name) + '</b> ' + esc(p.Option) + '</td><td style="font-size:12px">' + esc(p.StartTimes || p.TimesLabel) + (p.NightStartTimes ? '<br><span class="mut">Night ' + esc(p.NightStartTimes) + '</span>' : '') + '</td><td>' + esc(p.DurationMins) + '</td><td>' + money(p.Price) + '</td><td>' + esc(isYes(p.NeedsInstructor) ? p.Capacity : '') + '</td><td>' + (isYes(p.WebBookable) ? '✓' : '') + '</td><td>' + (isYes(p.Active) ? '✓' : '<span class="chip c-mut">Off</span>') + '</td><td><button class="btn sm ghost" onclick="prodForm(\'' + p.ProductID + '\')">Edit</button></td></tr>'; }).join('') + '</table></div></div>' +
     '<div class="card"><h2>Links</h2><p>Public booking page, <a href="' + BOOK_URL + '" target="_blank" rel="noopener">' + BOOK_URL + '</a></p><p>Instructor page, <a href="instructor.html" target="_blank" rel="noopener">instructor.html</a></p></div>';
@@ -981,12 +955,6 @@ function renderSettings() {
     var btn = this; busy(btn, true);
     var pairs = [['NightSkiing', $('stNight').value], ['MeetingPoint', $('stMeet').value], ['NoShowGraceMins', $('stGrace').value], ['WebMaxDaysAhead', $('stDays').value], ['WebNotice', $('stNotice').value]];
     api('saveSettings', { pairs: pairs }).then(function () { busy(btn, false); toast('Saved'); refresh(); }).catch(function (e) { busy(btn, false); toast(e.message, true); });
-  };
-  $('pinSave').onclick = function () {
-    var pairs = [['PIN_DESK', $('pinDesk').value.trim()], ['PIN_LEAD', $('pinLead').value.trim()], ['PIN_AUDIT', $('pinAudit').value.trim()]].filter(function (x) { return x[1]; });
-    if (!pairs.length) return toast('Nothing to change', true);
-    var btn = this; busy(btn, true);
-    api('saveSettings', { pairs: pairs }).then(function () { busy(btn, false); toast('PINs changed'); renderSettings(); }).catch(function (e) { busy(btn, false); toast(e.message, true); });
   };
 }
 function prodForm(id) {
@@ -1012,9 +980,9 @@ function prodForm(id) {
 
 /* ---------- start ---------- */
 (function init() {
-  var pin = ss('ssPin'), name = ss('ssName');
-  if (pin && name) { S.pin = pin; S.user = name; S.role = ss('ssRole') || ''; $('app').innerHTML = '<div class="card mut">Loading…</div>'; load(); }
-  else renderLogin();
+  if (!window.Staff) { $('app').innerHTML = '<div class="card">The sign-in did not load. Please check the internet and open the page again.</div>'; return; }
+  $('app').innerHTML = '<div class="card mut">Loading…</div>';
+  Staff.ready('mjsr-ski-school').then(function (me) { S.user = me.name; load(); });
 })();
 </script>
 </body>
